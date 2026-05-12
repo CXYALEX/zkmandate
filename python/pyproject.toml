@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zkmandate-sdk"
+version = "0.1.0"
+description = "Python SDK for zk-mandate privacy-preserving authorization"
+requires-python = ">=3.11"
+dependencies = [
+    "click>=8.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-asyncio>=0.21",
+]
+
+[project.scripts]
+zkm-wallet = "zkmandate_sdk.wallet_cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]

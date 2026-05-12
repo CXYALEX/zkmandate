@@ -1,0 +1,6 @@
+[submodule "backends/github-mcp-server"]
+	path = backends/github-mcp-server
+	url = https://github.com/github/github-mcp-server.git
+[submodule "backends/rust-mcp-filesystem"]
+	path = backends/rust-mcp-filesystem
+	url = https://github.com/rust-mcp-stack/rust-mcp-filesystem.git

@@ -3,3 +3,10 @@
 /data_raw
 /figures
 /figures_box
+/results
+.env
+.venv/
+venv/
+*.db
+__pycache__/
+*.egg-info/
