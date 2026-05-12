@@ -25,11 +25,7 @@ fn main() -> Result<()> {
         "setup" => handle_setup(&request),
         "issuer_keygen" => handle_issuer_keygen(&request),
         "user_keygen" => handle_user_keygen(&request),
-        "credential_issue" => handle_credential_issue(&request),
-        "mandate_generate" => handle_mandate_generate(&request),
-        "access_verify" => handle_access_verify(&request),
-        "crln_trace" => handle_crln_trace(&request),
-        "threshold_audit" => handle_threshold_audit(&request),
+        "full_mandate" => handle_full_mandate(&request),
         _ => serde_json::json!({"error": format!("unknown command: {}", command)}),
     };
 
@@ -90,22 +86,74 @@ fn handle_user_keygen(_req: &Value) -> Value {
     })
 }
 
-fn handle_credential_issue(_req: &Value) -> Value {
-    serde_json::json!({"status": "ok", "message": "credential_issue: use full setup flow"})
-}
+fn handle_full_mandate(req: &Value) -> Value {
+    use ark_bls12_381::Fr as Scalar;
+    use ark_ff::{UniformRand, PrimeField};
+    use sha2::{Digest, Sha256};
+    use zkmandate_core::{Issuer, User, Prover, Accumulator, ThresholdCommittee};
 
-fn handle_mandate_generate(_req: &Value) -> Value {
-    serde_json::json!({"status": "ok", "message": "mandate_generate: use full setup flow"})
-}
+    let mut rng = rand::thread_rng();
 
-fn handle_access_verify(_req: &Value) -> Value {
-    serde_json::json!({"status": "ok", "message": "access_verify: use full setup flow"})
-}
+    let num_attrs = req["num_attrs"].as_u64().unwrap_or(5) as usize;
+    let scope = req["scope"].as_str().unwrap_or("default");
+    let intent_str = req.get("intent").map(|v| v.to_string()).unwrap_or_default();
+    let k_index = req["k_index"].as_u64().unwrap_or(1);
 
-fn handle_crln_trace(_req: &Value) -> Value {
-    serde_json::json!({"status": "ok", "message": "crln_trace: use full setup flow"})
-}
+    let mut hasher = Sha256::new();
+    hasher.update(intent_str.as_bytes());
+    let intent_hash = Scalar::from_le_bytes_mod_order(&hasher.finalize());
 
-fn handle_threshold_audit(_req: &Value) -> Value {
-    serde_json::json!({"status": "ok", "message": "threshold_audit: use full setup flow"})
+    let issuer = Issuer::new(num_attrs);
+    let committee = ThresholdCommittee::new(3, 2);
+    let mut acc = Accumulator::new();
+
+    let attrs: Vec<Scalar> = (0..num_attrs).map(|_| Scalar::rand(&mut rng)).collect();
+    let mut user = User::new(Scalar::rand(&mut rng), attrs);
+
+    let issuance_req = user.prepare_issuance_request(&issuer.pk);
+    let issuance_resp = match issuer.issue_blind_credential(issuance_req) {
+        Some(r) => r,
+        None => return serde_json::json!({"status": "error", "message": "issuance failed"}),
+    };
+    if !user.finalize_credential(issuance_resp, &issuer.pk) {
+        return serde_json::json!({"status": "error", "message": "credential finalization failed"});
+    }
+
+    let cred_e = user.cred.as_ref().unwrap().e;
+    acc.add(cred_e);
+    let acc_witness = acc.create_witness(cred_e);
+
+    let (proof, _) = Prover::create_mandate(
+        &user,
+        scope.as_bytes(),
+        intent_hash,
+        k_index,
+        committee.pk,
+        &issuer.pk,
+        acc_witness,
+        acc.pk,
+        acc.current_val,
+    );
+
+    let proof_bytes = encode_point(&proof);
+    let nullifier_bytes = encode_point(&proof.nu);
+    let slashing_tag_bytes = encode_point(&proof.f_tag);
+
+    let mut c1c2_bytes = Vec::new();
+    proof.c1.serialize_compressed(&mut c1c2_bytes).unwrap();
+    proof.c2.serialize_compressed(&mut c1c2_bytes).unwrap();
+    let audit_ciphertext = engine().encode(&c1c2_bytes);
+
+    serde_json::json!({
+        "status": "ok",
+        "mandate_block": {
+            "version": "0.1",
+            "proof": proof_bytes,
+            "nullifier": nullifier_bytes,
+            "slashing_tag": slashing_tag_bytes,
+            "audit_ciphertext": audit_ciphertext,
+            "intent": req.get("intent").unwrap_or(&Value::Null),
+            "scope": scope,
+        }
+    })
 }

@@ -1,14 +1,18 @@
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use tokio::io::AsyncBufReadExt;
 use tracing::{info, warn};
+use std::io::stdout;
 
 use crate::mandate;
 use crate::nullifier_store::{NullifierStore, InsertResult};
 
 pub struct BackendForwarder {
-    child: Child,
+    backend_stdin: ChildStdin,
+    backend_reader: BufReader<ChildStdout>,
+    _child: Child,
 }
 
 impl BackendForwarder {
@@ -18,26 +22,36 @@ impl BackendForwarder {
             return Err(anyhow!("empty backend command"));
         }
 
-        let child = Command::new(parts[0])
+        let mut child = Command::new(parts[0])
             .args(&parts[1..])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()?;
 
-        Ok(Self { child })
+        let backend_stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
+        let backend_stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
+
+        Ok(Self {
+            backend_stdin,
+            backend_reader: BufReader::new(backend_stdout),
+            _child: child,
+        })
     }
 
     pub fn send(&mut self, msg: &str) -> Result<String> {
-        let stdin = self.child.stdin.as_mut().ok_or_else(|| anyhow!("no stdin"))?;
-        writeln!(stdin, "{}", msg)?;
-        stdin.flush()?;
+        writeln!(self.backend_stdin, "{}", msg)?;
+        self.backend_stdin.flush()?;
 
-        let stdout = self.child.stdout.as_mut().ok_or_else(|| anyhow!("no stdout"))?;
-        let mut reader = BufReader::new(stdout);
         let mut line = String::new();
-        reader.read_line(&mut line)?;
+        self.backend_reader.read_line(&mut line)?;
         Ok(line)
+    }
+
+    pub fn send_notification(&mut self, msg: &str) -> Result<()> {
+        writeln!(self.backend_stdin, "{}", msg)?;
+        self.backend_stdin.flush()?;
+        Ok(())
     }
 }
 
@@ -46,11 +60,14 @@ pub async fn run_proxy_loop(
     store: &NullifierStore,
     accept_unauthenticated: bool,
 ) -> Result<()> {
-    let stdin = std::io::stdin();
-    let reader = BufReader::new(stdin.lock());
+    let stdin = tokio::io::stdin();
+    let mut reader = tokio::io::BufReader::new(stdin);
 
-    for line in reader.lines() {
-        let line = line?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).await?;
+        if n == 0 { break; }
         if line.trim().is_empty() { continue; }
 
         let mut request: Value = match serde_json::from_str(&line) {
@@ -62,14 +79,20 @@ pub async fn run_proxy_loop(
                     "id": null
                 });
                 println!("{}", err_resp);
+                stdout().flush()?;
                 continue;
             }
         };
 
         let method = request["method"].as_str().unwrap_or("");
         if method != "tools/call" {
-            let resp = backend.send(&line)?;
-            print!("{}", resp);
+            if request.get("id").is_none() {
+                backend.send_notification(&line)?;
+            } else {
+                let resp = backend.send(&line)?;
+                print!("{}", resp);
+                stdout().flush()?;
+            }
             continue;
         }
 
@@ -79,6 +102,7 @@ pub async fn run_proxy_loop(
             None if accept_unauthenticated => {
                 let resp = backend.send(&line)?;
                 print!("{}", resp);
+                stdout().flush()?;
             }
             None => {
                 let err_resp = serde_json::json!({
@@ -87,6 +111,7 @@ pub async fn run_proxy_loop(
                     "id": request["id"]
                 });
                 println!("{}", err_resp);
+                stdout().flush()?;
             }
             Some(block) => {
                 let intent_bytes = serde_json::to_vec(&block.intent)?;
@@ -106,6 +131,7 @@ pub async fn run_proxy_loop(
                         let cleaned = serde_json::to_string(&request)?;
                         let resp = backend.send(&cleaned)?;
                         print!("{}", resp);
+                        stdout().flush()?;
                     }
                     InsertResult::CollisionDetected { other_intent_hash, other_slashing_tag } => {
                         warn!(
@@ -125,6 +151,7 @@ pub async fn run_proxy_loop(
                             "id": request["id"]
                         });
                         println!("{}", err_resp);
+                        stdout().flush()?;
                     }
                 }
             }

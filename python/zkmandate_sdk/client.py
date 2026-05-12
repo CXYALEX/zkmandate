@@ -2,29 +2,102 @@
 
 import json
 import hashlib
-from typing import Any, Dict, Optional
+import subprocess
+import sys
+import shlex
+from typing import Any, Dict, List, Optional, Union
 
 from .wallet import Wallet
 from .policy import Decision
+from .cli_bridge import CLIBridge
 
 
 class MandateMCPClient:
-    def __init__(self, wallet: Wallet):
+    def __init__(self, wallet: Wallet, proxy_cmd: Optional[Union[str, List[str]]] = None):
         self.wallet = wallet
+        self.bridge = wallet.bridge
+        self._proxy_proc: Optional[subprocess.Popen] = None
+        self._request_id = 0
+        self._initialized = False
+
+        if proxy_cmd:
+            self._start_proxy(proxy_cmd)
+
+    def _start_proxy(self, cmd: Union[str, List[str]]):
+        if isinstance(cmd, str):
+            args = shlex.split(cmd)
+        else:
+            args = cmd
+        self._proxy_proc = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=sys.stderr,
+            text=True,
+        )
+
+    def _send_to_proxy(self, request: dict) -> dict:
+        if self._proxy_proc is None:
+            raise RuntimeError("No proxy connection. Pass proxy_cmd to constructor.")
+        line = json.dumps(request)
+        self._proxy_proc.stdin.write(line + "\n")
+        self._proxy_proc.stdin.flush()
+        if request.get("id") is None:
+            return {}
+        response_line = self._proxy_proc.stdout.readline()
+        if not response_line:
+            raise RuntimeError("Proxy closed connection")
+        return json.loads(response_line)
+
+    def _next_id(self) -> int:
+        self._request_id += 1
+        return self._request_id
+
+    def initialize(self) -> dict:
+        resp = self._send_to_proxy({
+            "jsonrpc": "2.0",
+            "method": "initialize",
+            "id": self._next_id(),
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "zkmandate-python-sdk", "version": "0.1"},
+            },
+        })
+        self._send_to_proxy({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+        })
+        self._initialized = True
+        return resp
+
+    def list_tools(self) -> dict:
+        if not self._initialized:
+            self.initialize()
+        return self._send_to_proxy({
+            "jsonrpc": "2.0",
+            "method": "tools/list",
+            "id": self._next_id(),
+        })
 
     def call_tool(self, name: str, arguments: Dict[str, Any], intent: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if intent is None:
-            intent = {"tool": name, "arguments": arguments}
+            intent = {"tool": name}
 
         decision = self.wallet.approve_intent(intent)
         if decision == Decision.REJECT:
             return {"error": "Policy rejected this intent", "intent": intent}
 
-        mandate_block = self._generate_mandate_block(intent)
+        if not self._initialized:
+            self.initialize()
+
+        scope = intent.get("tool", "default")
+        mandate_block = self.bridge.full_mandate(scope=scope, intent=intent)
 
         request = {
             "jsonrpc": "2.0",
             "method": "tools/call",
+            "id": self._next_id(),
             "params": {
                 "name": name,
                 "arguments": arguments,
@@ -32,26 +105,12 @@ class MandateMCPClient:
                     "zkmandate": mandate_block,
                 },
             },
-            "id": hashlib.sha256(json.dumps(intent).encode()).hexdigest()[:8],
         }
 
-        return request
+        return self._send_to_proxy(request)
 
-    def _generate_mandate_block(self, intent: Dict[str, Any]) -> Dict[str, Any]:
-        intent_json = json.dumps(intent, sort_keys=True)
-        intent_hash = hashlib.sha256(intent_json.encode()).hexdigest()
-
-        return {
-            "version": "0.1",
-            "proof": "",
-            "randomized_sig": "",
-            "disclosed_attrs": [],
-            "accumulator_state": "",
-            "nullifier": hashlib.sha256(f"nullifier:{intent_hash}".encode()).hexdigest(),
-            "slashing_tag": "",
-            "audit_ciphertext": "",
-            "ephemeral_pk": "",
-            "action_sig": "",
-            "intent": intent,
-            "scope": intent.get("tool", "default"),
-        }
+    def close(self):
+        if self._proxy_proc:
+            self._proxy_proc.stdin.close()
+            self._proxy_proc.wait()
+            self._proxy_proc = None

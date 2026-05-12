@@ -53,3 +53,15 @@ class CLIBridge:
 
     def user_keygen(self) -> dict:
         return self.call("user_keygen")
+
+    def full_mandate(self, scope: str, intent: dict, num_attrs: int = 5, k_index: int = 1) -> dict:
+        result = self.call(
+            "full_mandate",
+            scope=scope,
+            intent=intent,
+            num_attrs=num_attrs,
+            k_index=k_index,
+        )
+        if result.get("status") != "ok":
+            raise RuntimeError(f"full_mandate failed: {result}")
+        return result["mandate_block"]
