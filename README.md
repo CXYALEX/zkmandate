@@ -59,15 +59,50 @@ Generated outputs are written to `results/`, `data_raw/`, `figures/`, and `figur
 ```bash
 # One-command native setup
 bash install.sh
+```
 
+See [INSTALL.md](INSTALL.md) for detailed prerequisites and [REPRODUCE.md](REPRODUCE.md) for the experiment-to-paper mapping.
+
+## Primary End-to-End Experiment
+
+The most important prototype experiment is the local filesystem MCP end-to-end run. It exercises the actual gateway path:
+
+```text
+filesystem MCP client -> zkmandate-proxy -> rust-mcp-filesystem backend
+```
+
+It also prints the setup and issuance story for reviewers: ephemeral issuer setup, blind credential issuance, issued attributes (`0..19` by default), accumulator registration, registry publication, mandate generation, baseline backend latency, and zk-mandate proxy latency.
+
+Run it with:
+
+```bash
+git submodule update --init --recursive
+bash install.sh --with-backends
+E2E_N=20 E2E_WARMUP=3 python3 bench_e2e_fs.py
+```
+
+Output:
+
+```text
+results/e2e/e2e_fs.csv
+```
+
+The live GitHub MCP benchmark is optional and requires a reviewer-provided token:
+
+```bash
+export GITHUB_PERSONAL_ACCESS_TOKEN="<reviewer-provided-token>"
+E2E_N=20 E2E_WARMUP=3 python3 bench_e2e.py
+```
+
+## Core Reproduction
+
+```bash
 # Run all core experiments (~30 min on a 4-core workstation)
 bash scripts/run_all_experiments.sh
 
 # Generate figures
 python3 scripts/plot_results.py
 ```
-
-See [INSTALL.md](INSTALL.md) for detailed prerequisites and [REPRODUCE.md](REPRODUCE.md) for the experiment-to-paper mapping.
 
 ## Smoke Tests
 
@@ -106,23 +141,3 @@ bash install.sh --with-backends
 ```
 
 The downloaded backend source trees, generated backend binaries, local tokens, registry files, nullifier databases, and experiment results are excluded from normal commits through `.gitignore`.
-
-For local registry-verified proxy latency measurements:
-
-```bash
-E2E_N=20 E2E_WARMUP=3 python3 bench_e2e_fs.py
-```
-
-For live GitHub registry-verified proxy latency measurements:
-
-```bash
-export GITHUB_PERSONAL_ACCESS_TOKEN="<reviewer-provided-token>"
-E2E_N=20 E2E_WARMUP=3 python3 bench_e2e.py
-```
-
-## Docker
-
-```bash
-docker compose up
-# Results appear in ./results/
-```

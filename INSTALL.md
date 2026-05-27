@@ -6,7 +6,7 @@ The default setup builds the artifact code needed for the core experiments and f
 
 | Tool | Version | Required For |
 |------|---------|-------------|
-| Rust | 1.78+ | Core library, proxy, CLI |
+| Rust | 1.85+ (tested with 1.91) | Core library, proxy, CLI |
 | Python | 3.11+ | SDK, plotting |
 | SQLite | 3.40+ | Nullifier store (bundled via rusqlite) |
 | Go | 1.22+ | Optional GitHub MCP backend only |
@@ -121,7 +121,7 @@ The Rust filesystem MCP server is included as a git submodule pinned to `v0.4.1`
 # Initialize submodule
 git submodule update --init backends/rust-mcp-filesystem
 
-# Build (requires Rust 1.78+)
+# Build (requires Rust 1.85+)
 cd backends/rust-mcp-filesystem
 cargo build --release
 cd ../..
@@ -138,11 +138,3 @@ Create the sandbox directory for experiments:
 ```bash
 mkdir -p experiments/sandbox
 ```
-
-## Docker
-
-```bash
-docker compose up --build
-```
-
-Docker runs `scripts/run_all_experiments.sh` and writes generated results to mounted `./results/` and `./data_raw/` directories.

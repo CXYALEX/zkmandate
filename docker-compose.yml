@@ -1,7 +1,0 @@
-services:
-  zkmandate:
-    build: .
-    volumes:
-      - ./results:/zkmandate/results
-      - ./data_raw:/zkmandate/data_raw
-    command: bash scripts/run_all_experiments.sh

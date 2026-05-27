@@ -9,9 +9,9 @@ This artifact implements the zk-mandate protocol: a cryptographic authorization 
 ## Artifact Check-List
 
 - **Algorithm**: BBS+ blind signatures, Sigma protocols (Fiat-Shamir), CRLN nullifiers, dynamic pairing-based accumulator, threshold ElGamal (Shamir)
-- **Program**: Rust 1.78+, Python 3.11+
+- **Program**: Rust 1.85+ (tested with 1.91), Python 3.11+
 - **Compilation**: `cargo build --release`
-- **Run-time environment**: Linux (tested on Ubuntu 22.04/24.04). Docker alternative provided.
+- **Run-time environment**: Linux (tested on Ubuntu 22.04/24.04).
 - **Hardware**: Any x86-64 machine. Experiments run in ~30 minutes on a 4-core workstation.
 - **Output**: CSV files, JSON reports, PDF figures
 - **Experiments**: Automated via `scripts/run_all_experiments.sh`
@@ -20,21 +20,13 @@ This artifact implements the zk-mandate protocol: a cryptographic authorization 
 
 ## Setup
 
-### Option A: Native
+### Native
 
 ```bash
 bash install.sh
 ```
 
-Prerequisites: Rust 1.78+, Python 3.11+. See [INSTALL.md](INSTALL.md) for manual steps.
-
-### Option B: Docker
-
-```bash
-docker compose up
-```
-
-Results are written to `./results/` and `./data_raw/` via mounted volumes.
+Prerequisites: Rust 1.85+, Python 3.11+. See [INSTALL.md](INSTALL.md) for manual steps.
 
 ## Experiment Workflow
 
