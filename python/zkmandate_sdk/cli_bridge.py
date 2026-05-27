@@ -58,7 +58,6 @@ class CLIBridge:
                      registry: Optional[str] = None) -> dict:
         kwargs = dict(scope=scope, intent=intent, num_attrs=num_attrs, k_index=k_index)
         if registry is not None:
-            # Prove against the shared on-chain-style registry so the gateway can verify.
             kwargs["registry"] = registry
         result = self.call("full_mandate", **kwargs)
         if result.get("status") != "ok":

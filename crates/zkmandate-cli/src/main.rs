@@ -158,9 +158,8 @@ fn handle_full_mandate(req: &Value) -> Value {
     hasher.update(intent_str.as_bytes());
     let intent_hash = Scalar::from_le_bytes_mod_order(&hasher.finalize());
 
-    // Ephemeral params (self-contained demo). For a gateway-verified end-to-end run,
-    // use `setup_e2e_batch`, which produces a registry.json and a batch of mandates
-    // proven against the SAME accumulator value that the proxy loads.
+    // Local demo mode. For proxy benchmarks, use setup_e2e_batch so the
+    // generated mandates match the registry loaded by the proxy.
     let (issuer, mut acc, committee) =
         (Issuer::new(num_attrs), Accumulator::new(), ThresholdCommittee::new(3, 2));
 
@@ -272,19 +271,16 @@ fn handle_verify_mandate(req: &Value) -> Value {
     serde_json::json!({"status": "ok", "valid": valid})
 }
 
-/// One-shot end-to-end setup for the gateway-verified MCP benchmark.
+/// Setup helper for the MCP benchmark.
 ///
-/// In a single process (so the prover and the published accumulator value stay
-/// consistent), this:
+/// In one process, this:
 ///   1. generates issuer / regulator-committee / accumulator using the public API,
 ///   2. issues ONE credential to a test user and adds it to the accumulator,
-///   3. writes registry.json with the POST-add accumulator value (the "bulletin board"
-///      the proxy loads to verify proofs), and
+///   3. writes registry.json with the post-add accumulator value, and
 ///   4. pre-generates `count` mandate blocks (varying the rate-limit index k so the
 ///      nullifiers do not collide) proven against that same accumulator value.
 ///
-/// The proxy, loading the same registry.json, can therefore cryptographically verify
-/// every emitted mandate. Uses only the public Accumulator API (no private fields).
+/// The proxy loads the same registry.json, so every emitted mandate verifies.
 fn handle_setup_e2e_batch(req: &Value) -> Value {
     use ark_ff::{UniformRand, PrimeField};
     use sha2::{Digest, Sha256};

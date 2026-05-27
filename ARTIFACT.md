@@ -1,10 +1,10 @@
-# Artifact Appendix: zk-mandate
+# Artifact Notes: zk-mandate
 
 Paper: *zk-mandate: Privacy-Preserving and Accountable Authorization for the Agentic Web*
 
 ## Abstract
 
-This artifact implements the zk-mandate protocol: a cryptographic authorization layer for the Model Context Protocol (MCP). It includes the core zero-knowledge proof library (BBS+ credentials, CRLN rate-limiting, pairing-based accumulators, threshold audit), an MCP proxy, a Python SDK, and a complete experiment suite reproducing all quantitative claims in the paper.
+This repository implements the zk-mandate prototype used in the paper. It includes the Rust protocol code, the MCP proxy, a Python wrapper, and scripts for the experiments.
 
 ## Artifact Check-List
 
@@ -48,7 +48,7 @@ python3 -m pytest python/zkmandate_sdk/tests/ -q
 python3 test_e2e.py
 ```
 
-The GitHub-backed part of `test_e2e.py` is optional and skipped unless `GITHUB_PERSONAL_ACCESS_TOKEN` is set. This is a smoke/integration check. Registry-verified proxy measurements use the `setup_e2e_batch` path in `bench_e2e_fs.py` and `bench_e2e.py`.
+The GitHub-backed part of `test_e2e.py` is skipped unless `GITHUB_PERSONAL_ACCESS_TOKEN` is set. The main proxy measurements are in `bench_e2e_fs.py` and `bench_e2e.py`.
 
 ## Reproducing Paper Results
 
@@ -96,5 +96,5 @@ The GitHub-backed part of `test_e2e.py` is optional and skipped unless `GITHUB_P
 
 - All experiments are deterministic in their security outcomes (E5: 100% recovery, E6: 100% rejection). Timing measurements will vary by hardware but relative comparisons should hold.
 - The E7 experiment (100k accumulator elements, 500 runs per size) dominates total runtime.
-- The MCP proxy (`zkmandate-proxy`) is a functional prototype demonstrating the architecture described in Section 5. Optional backend submodules are pinned under `backends/` and can be built with `bash install.sh --with-backends`.
-- Local outputs, downloaded backend binaries, tokens, registries, nullifier databases, and generated figures are intentionally ignored by git.
+- The MCP proxy (`zkmandate-proxy`) is the Section 5 prototype. Backend servers are pinned as submodules under `backends/` and can be built with `bash install.sh --with-backends`.
+- Local outputs, backend binaries, tokens, registries, nullifier databases, and generated figures are ignored by git.

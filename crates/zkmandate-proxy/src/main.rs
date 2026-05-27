@@ -11,8 +11,7 @@ use ark_serialize::CanonicalDeserialize;
 use base64::Engine;
 use serde_json::Value;
 
-/// Public parameters published on the "bulletin board" (registry.json), used by the
-/// gateway to cryptographically verify each mandate proof before forwarding.
+/// Public parameters loaded by the proxy when `--registry` is provided.
 #[derive(Clone)]
 pub struct VerifierParams {
     pub regulator_pk: G1,
@@ -37,7 +36,7 @@ fn decode_g2(s: &str) -> Result<G2> {
     G2::deserialize_compressed(&bytes[..]).map_err(|e| anyhow!("g2 decode: {}", e))
 }
 
-/// Load the public verification parameters from the on-chain-style registry file.
+/// Load public verification parameters from registry.json.
 fn load_verifier_params(path: &str) -> Result<VerifierParams> {
     let data: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
 
@@ -77,8 +76,7 @@ struct Args {
     #[arg(long)]
     regulator_pk: Option<String>,
 
-    /// Path to the registry.json bulletin board. When provided, the gateway
-    /// cryptographically verifies each mandate proof before forwarding.
+    /// Path to registry.json. When provided, the proxy verifies each mandate proof.
     #[arg(long)]
     registry: Option<String>,
 

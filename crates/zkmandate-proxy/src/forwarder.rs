@@ -144,7 +144,7 @@ pub async fn run_proxy_loop(
                 stdout().flush()?;
             }
             Some(block) => {
-                // Stage: ZK proof verification (against the registry bulletin board).
+                // ZK proof verification against registry.json.
                 let t_verify_start = Instant::now();
                 let verify_ok = match verifier {
                     Some(params) => verify_proof(params, &block.proof, &block.scope),

@@ -1,10 +1,10 @@
-# zk-mandate Artifact
+# zk-mandate
 
 **Privacy-Preserving and Accountable Authorization for the Agentic Web**
 
-This repository contains the artifact for an ACSAC 2026 submission. It includes a prototype cryptographic authorization layer for the Model Context Protocol (MCP), a Rust implementation of the core protocol, a Python SDK, an MCP authorization proxy, and scripts for reproducing the quantitative evaluation.
+This repository contains the code and experiments for zk-mandate. The main pieces are a Rust implementation of the protocol, a small MCP proxy, a Python wrapper used for end-to-end tests, and scripts for reproducing the evaluation.
 
-The artifact is intentionally self-contained for review. The default path does not require private accounts, API tokens, or author-specific machine paths. Optional end-to-end tests against live GitHub MCP tools require a reviewer-provided GitHub token.
+Most commands below do not need any private account or token. The GitHub MCP experiment is the only part that needs a `GITHUB_PERSONAL_ACCESS_TOKEN`.
 
 ## Architecture
 
@@ -19,15 +19,15 @@ User / Wallet          Issuer            MCP Tool Server
      |<------ tool result --------------------|
 ```
 
-## What This Prototype Actually Runs
+## What Runs
 
-The artifact has three related execution paths:
+There are three paths in the repo:
 
 1. `zkmandate-core` implements the protocol mechanics: blind BBS+-style credential issuance, private mandate proof generation and verification, CRLN nullifier tags and identity recovery, accumulator membership for non-revocation, and threshold audit reconstruction.
-2. `zkmandate-cli` is a JSON-over-stdio bridge used by Python and benchmark scripts. Its `full_mandate` command is a self-contained demo that generates fresh issuer, accumulator, regulator, user, credential, witness, and mandate state in one call.
+2. `zkmandate-cli` is a JSON-over-stdio bridge used by Python and the benchmark scripts. Its `full_mandate` command is a local demo: it creates fresh issuer, accumulator, regulator, user, credential, witness, and mandate state in one call.
 3. `zkmandate-proxy` is the MCP gateway. For `tools/call`, it extracts `_meta.zkmandate`, optionally verifies the proof against a `registry.json`, checks the SQLite nullifier store, strips the mandate from `_meta`, and forwards the cleaned MCP request to the backend.
 
-For cryptographically verified proxy experiments, use `setup_e2e_batch` through `bench_e2e_fs.py` or `bench_e2e.py`. That path creates one consistent registry after the credential is added to the accumulator, pre-generates non-colliding mandates, and then runs them through the proxy. The Python SDK smoke test path exercises wallet policy and proof injection, but by default it runs the proxy in nullifier-only mode unless a benchmark-generated registry/mandate batch is used.
+For the proxy experiments, use `bench_e2e_fs.py` or `bench_e2e.py`. These scripts call `setup_e2e_batch`, which creates one registry after the credential is inserted into the accumulator, generates a batch of mandates, and sends them through the proxy. `test_e2e.py` is only a quick smoke test.
 
 **Core primitives** (all on BLS12-381 via arkworks):
 - BBS+ blind signatures for anonymous credentials
@@ -35,7 +35,7 @@ For cryptographically verified proxy experiments, use `setup_e2e_batch` through 
 - Dynamic pairing-based accumulator for credential revocation
 - Threshold ElGamal encryption (Shamir t-of-n) for regulator audit
 
-## Artifact Inventory
+## Layout
 
 ```
 crates/
@@ -48,8 +48,8 @@ plots/                Plotting scripts (boxplots for Fig 7)
 scripts/              Setup and experiment automation
 experiments/          Per-experiment directories with run scripts
 backends/             Optional MCP backend submodules (GitHub and filesystem)
-README.txt            Plain-text ACSAC artifact entry point
-ARTIFACT.md           Artifact checklist and reviewer notes
+README.txt            Plain-text entry point
+ARTIFACT.md           Artifact checklist
 ```
 
 Generated outputs are written to `results/`, `data_raw/`, `figures/`, and `figures_box/`. These directories are ignored by git.
@@ -63,15 +63,15 @@ bash install.sh
 
 See [INSTALL.md](INSTALL.md) for detailed prerequisites and [REPRODUCE.md](REPRODUCE.md) for the experiment-to-paper mapping.
 
-## Primary End-to-End Experiment
+## End-to-End Filesystem Experiment
 
-The most important prototype experiment is the local filesystem MCP end-to-end run. It exercises the actual gateway path:
+The filesystem experiment is the main end-to-end run. It exercises the proxy in front of a local MCP filesystem server:
 
 ```text
 filesystem MCP client -> zkmandate-proxy -> rust-mcp-filesystem backend
 ```
 
-It also prints the setup and issuance story for reviewers: ephemeral issuer setup, blind credential issuance, issued attributes (`0..19` by default), accumulator registration, registry publication, mandate generation, baseline backend latency, and zk-mandate proxy latency.
+The script prints the setup steps before measuring latency: issuer setup, blind credential issuance, issued attributes (`0..19` by default), accumulator registration, registry publication, mandate generation, baseline backend latency, and proxy latency.
 
 Run it with:
 
@@ -87,7 +87,7 @@ Output:
 results/e2e/e2e_fs.csv
 ```
 
-The live GitHub MCP benchmark is optional and requires a reviewer-provided token:
+The GitHub MCP benchmark is optional:
 
 ```bash
 export GITHUB_PERSONAL_ACCESS_TOKEN="<reviewer-provided-token>"
@@ -114,7 +114,7 @@ python3 -m pytest python/zkmandate_sdk/tests/ -q
 python3 test_e2e.py
 ```
 
-`test_e2e.py` always exercises the CLI bridge and policy engine. Its live GitHub MCP path is skipped unless `GITHUB_PERSONAL_ACCESS_TOKEN` is set; that smoke path is intended as an integration check, not as the registry-verified benchmark path.
+`test_e2e.py` checks the CLI bridge and policy engine. The GitHub part is skipped unless `GITHUB_PERSONAL_ACCESS_TOKEN` is set. It is a smoke test, not the main latency experiment.
 
 ## Experiments
 
@@ -133,11 +133,11 @@ The `backends/` directory contains git submodules pinned to known revisions:
 - `github-mcp-server`: optional live GitHub backend; requires Go 1.22+ and `GITHUB_PERSONAL_ACCESS_TOKEN`.
 - `rust-mcp-filesystem`: optional local filesystem backend; requires Rust and no external account.
 
-Initialize them only when running the optional MCP prototype workflows:
+Initialize them only when running the MCP experiments:
 
 ```bash
 git submodule update --init --recursive
 bash install.sh --with-backends
 ```
 
-The downloaded backend source trees, generated backend binaries, local tokens, registry files, nullifier databases, and experiment results are excluded from normal commits through `.gitignore`.
+Generated backend binaries, local tokens, registry files, nullifier databases, and experiment outputs are ignored by git.
