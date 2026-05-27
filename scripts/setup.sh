@@ -1,5 +1,24 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
+
+WITH_BACKENDS=0
+for arg in "$@"; do
+    case "$arg" in
+        --with-backends)
+            WITH_BACKENDS=1
+            ;;
+        -h|--help)
+            echo "Usage: bash scripts/setup.sh [--with-backends]"
+            echo "  --with-backends  also initialize and build optional MCP backend submodules"
+            exit 0
+            ;;
+        *)
+            echo "ERROR: unknown option: $arg" >&2
+            echo "Usage: bash scripts/setup.sh [--with-backends]" >&2
+            exit 1
+            ;;
+    esac
+done
 
 echo "=== zk-mandate: Setup ==="
 
@@ -24,6 +43,13 @@ if [ -z "$PYTHON" ]; then
 fi
 echo "[ok] Python $($PYTHON --version | awk '{print $2}')"
 
+# Check minimum Python version early.
+"$PYTHON" - <<'PY'
+import sys
+if sys.version_info < (3, 11):
+    raise SystemExit("ERROR: Python 3.11+ is required")
+PY
+
 # Build Rust crates
 echo ""
 echo "--- Building Rust crates (release) ---"
@@ -45,6 +71,27 @@ echo ""
 echo "--- Verification ---"
 echo '{"command":"setup","num_attrs":5}' | cargo run --release -p zkmandate-cli 2>/dev/null && echo "[ok] CLI bridge"
 $PYTHON -m pytest python/zkmandate_sdk/tests/ -q 2>/dev/null && echo "[ok] Python tests"
+
+if [ "$WITH_BACKENDS" -eq 1 ]; then
+    echo ""
+    echo "--- Optional MCP backends ---"
+    git submodule update --init --recursive backends/github-mcp-server backends/rust-mcp-filesystem
+
+    echo ""
+    echo "--- Building rust-mcp-filesystem ---"
+    cargo build --release --manifest-path backends/rust-mcp-filesystem/Cargo.toml
+    echo "[ok] rust-mcp-filesystem"
+
+    if command -v go &> /dev/null; then
+        echo ""
+        echo "--- Building github-mcp-server ---"
+        (cd backends/github-mcp-server && go build -o github-mcp-server ./cmd/github-mcp-server)
+        echo "[ok] github-mcp-server"
+    else
+        echo "[skip] Go not found; github-mcp-server was not built."
+        echo "       Install Go 1.22+ and run: cd backends/github-mcp-server && go build -o github-mcp-server ./cmd/github-mcp-server"
+    fi
+fi
 
 echo ""
 echo "=== Setup complete ==="

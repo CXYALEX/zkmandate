@@ -1,12 +1,64 @@
-/target
-/data
-/data_raw
-/figures
-/figures_box
-/results
-.env
+# Build outputs
+/target/
+**/target/
+debug/
+release/
+
+# Python environments and caches
 .venv/
 venv/
-*.db
+env/
 __pycache__/
+*.py[cod]
 *.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pydeps/
+
+# Local dependency caches and tool state
+.cargo_home/
+.claude/
+.codex/
+.agents/
+
+# Secrets and local configuration
+.env
+.env.*
+.gh_token
+*.token
+*.secret
+token.txt
+secrets/
+
+# Databases and runtime state
+*.db
+*.sqlite
+*.sqlite3
+nullifiers.db
+registry.json
+mandates.json
+
+# Generated experiment data and figures
+/data/
+/data_raw/
+/figures/
+/figures_box/
+/results/
+*.log
+
+# Downloaded or built MCP backend artifacts.
+# The backend source trees are git submodules; do not commit generated binaries,
+# package caches, UI build outputs, or local workspace products from them.
+/backends/github-mcp-server/github-mcp-server
+/backends/github-mcp-server/bin/
+/backends/github-mcp-server/dist/
+/backends/github-mcp-server/ui/node_modules/
+/backends/github-mcp-server/ui/dist/
+/backends/rust-mcp-filesystem/target/
+
+# Local notes
+plan.md
+
+# Local paper-working-copy helper with machine-specific output paths
+plots/plot_paper_figs.py

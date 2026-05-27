@@ -4,4 +4,8 @@ members = [
     "crates/zkmandate-cli",
     "crates/zkmandate-proxy",
 ]
+exclude = [
+    "backends/github-mcp-server",
+    "backends/rust-mcp-filesystem",
+]
 resolver = "2"

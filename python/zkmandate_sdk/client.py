@@ -13,9 +13,11 @@ from .cli_bridge import CLIBridge
 
 
 class MandateMCPClient:
-    def __init__(self, wallet: Wallet, proxy_cmd: Optional[Union[str, List[str]]] = None):
+    def __init__(self, wallet: Wallet, proxy_cmd: Optional[Union[str, List[str]]] = None,
+                 registry: Optional[str] = None):
         self.wallet = wallet
         self.bridge = wallet.bridge
+        self.registry = registry
         self._proxy_proc: Optional[subprocess.Popen] = None
         self._request_id = 0
         self._initialized = False
@@ -92,7 +94,7 @@ class MandateMCPClient:
             self.initialize()
 
         scope = intent.get("tool", "default")
-        mandate_block = self.bridge.full_mandate(scope=scope, intent=intent)
+        mandate_block = self.bridge.full_mandate(scope=scope, intent=intent, registry=self.registry)
 
         request = {
             "jsonrpc": "2.0",

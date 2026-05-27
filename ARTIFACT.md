@@ -23,7 +23,7 @@ This artifact implements the zk-mandate protocol: a cryptographic authorization 
 ### Option A: Native
 
 ```bash
-bash scripts/setup.sh
+bash install.sh
 ```
 
 Prerequisites: Rust 1.78+, Python 3.11+. See [INSTALL.md](INSTALL.md) for manual steps.
@@ -47,6 +47,16 @@ python3 scripts/plot_results.py
 ```
 
 See [REPRODUCE.md](REPRODUCE.md) for the complete experiment-to-paper mapping.
+
+## Fast Functional Check
+
+```bash
+cargo test --workspace
+python3 -m pytest python/zkmandate_sdk/tests/ -q
+python3 test_e2e.py
+```
+
+The GitHub-backed part of `test_e2e.py` is optional and skipped unless `GITHUB_PERSONAL_ACCESS_TOKEN` is set. This is a smoke/integration check. Registry-verified proxy measurements use the `setup_e2e_batch` path in `bench_e2e_fs.py` and `bench_e2e.py`.
 
 ## Reproducing Paper Results
 
@@ -94,4 +104,5 @@ See [REPRODUCE.md](REPRODUCE.md) for the complete experiment-to-paper mapping.
 
 - All experiments are deterministic in their security outcomes (E5: 100% recovery, E6: 100% rejection). Timing measurements will vary by hardware but relative comparisons should hold.
 - The E7 experiment (100k accumulator elements, 500 runs per size) dominates total runtime.
-- The MCP proxy (`zkmandate-proxy`) is a functional prototype demonstrating the architecture described in Section 5. End-to-end integration with real MCP servers (E2-E4) requires external backend tools not bundled in this artifact.
+- The MCP proxy (`zkmandate-proxy`) is a functional prototype demonstrating the architecture described in Section 5. Optional backend submodules are pinned under `backends/` and can be built with `bash install.sh --with-backends`.
+- Local outputs, downloaded backend binaries, tokens, registries, nullifier databases, and generated figures are intentionally ignored by git.

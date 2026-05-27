@@ -126,13 +126,21 @@ else:
         report("tools/list returns tools", len(tools) > 0, f"count={len(tools)}")
 
         resp = client.call_tool(
-            name="list_repos",
-            arguments={"owner": "CXYALEX"},
-            intent={"tool": "list_repos"},
+            name="get_me",
+            arguments={},
+            intent={"tool": "get_me"},
         )
         has_result = "result" in resp
-        report("tools/call with ZK proof succeeds", has_result,
+        report("tools/call with ZK proof forwarded", has_result,
                f"keys={list(resp.keys())}")
+        if has_result:
+            is_error = resp["result"].get("isError", False)
+            if is_error:
+                text = resp["result"]["content"][0]["text"][:120]
+                report("GitHub API auth succeeded", False, text)
+            else:
+                text = resp["result"]["content"][0]["text"][:80]
+                report("GitHub API auth succeeded", True, text)
 
         client.close()
 
