@@ -1,229 +1,223 @@
-use anyhow::{Result, anyhow};
-use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::time::Instant;
+use crate::nullifier_store::{InsertResult, NullifierStore};
+use anyhow::{anyhow, Result};
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+};
 use tokio::io::AsyncBufReadExt;
-use tracing::{info, warn};
-use std::io::stdout;
-
-use ark_serialize::CanonicalDeserialize;
-use zkmandate_core::{MandateProof, Verifier};
-
-use crate::mandate;
-use crate::nullifier_store::{NullifierStore, InsertResult};
-use crate::VerifierParams;
+use zkmandate_core::protocol::{
+    action_from_params, b64, MandateBlock, PublicParameters, ServerPolicy,
+};
+use zkmandate_core::{compressed, decode_exact, SlashingVerifier};
 
 pub struct BackendForwarder {
-    backend_stdin: ChildStdin,
-    backend_reader: BufReader<ChildStdout>,
-    _child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    child: Child,
 }
-
+impl Drop for BackendForwarder {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 impl BackendForwarder {
     pub fn spawn(cmd: &str) -> Result<Self> {
         let parts: Vec<&str> = cmd.split_whitespace().collect();
-        if parts.is_empty() {
-            return Err(anyhow!("empty backend command"));
-        }
-
-        let mut child = Command::new(parts[0])
-            .args(&parts[1..])
+        let (first, args) = parts
+            .split_first()
+            .ok_or_else(|| anyhow!("empty backend command"))?;
+        let mut child = Command::new(first)
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()?;
-
-        let backend_stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
-        let backend_stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
-
+        let stdin = child.stdin.take().ok_or_else(|| anyhow!("backend stdin"))?;
+        let stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or_else(|| anyhow!("backend stdout"))?,
+        );
         Ok(Self {
-            backend_stdin,
-            backend_reader: BufReader::new(backend_stdout),
-            _child: child,
+            stdin,
+            stdout,
+            child,
         })
     }
-
-    pub fn send(&mut self, msg: &str) -> Result<String> {
-        writeln!(self.backend_stdin, "{}", msg)?;
-        self.backend_stdin.flush()?;
-
+    fn send(&mut self, msg: &Value) -> Result<Option<String>> {
+        writeln!(self.stdin, "{}", msg)?;
+        self.stdin.flush()?;
+        if msg.get("id").is_none() {
+            return Ok(None);
+        }
         let mut line = String::new();
-        self.backend_reader.read_line(&mut line)?;
-        Ok(line)
-    }
-
-    pub fn send_notification(&mut self, msg: &str) -> Result<()> {
-        writeln!(self.backend_stdin, "{}", msg)?;
-        self.backend_stdin.flush()?;
-        Ok(())
+        if self.stdout.read_line(&mut line)? == 0 {
+            return Err(anyhow!("backend closed connection"));
+        }
+        Ok(Some(line))
     }
 }
-
-/// Cryptographically verify a mandate proof against the published registry params.
-/// Returns true iff the proof is valid for the given scope.
-fn verify_proof(params: &VerifierParams, proof_bytes: &[u8], scope: &str) -> bool {
-    let proof = match MandateProof::deserialize_compressed(proof_bytes) {
-        Ok(p) => p,
-        Err(_) => return false,
-    };
-    Verifier::verify(
-        &proof,
-        scope.as_bytes(),
-        params.regulator_pk,
-        params.h_vec.clone(),
-        params.h0,
-        None,
-        params.acc_pk,
-        params.acc_val,
-        params.issuer_w,
-    )
+fn output(v: &Value) -> Result<()> {
+    println!("{}", v);
+    std::io::stdout().flush()?;
+    Ok(())
 }
-
+fn failure(id: &Value, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32001,"message":message}})
+}
+#[allow(clippy::too_many_arguments)]
 pub async fn run_proxy_loop(
     backend: &mut BackendForwarder,
     store: &NullifierStore,
-    accept_unauthenticated: bool,
-    verifier: Option<&VerifierParams>,
+    registry: &str,
+    policy_path: Option<&str>,
+    pinned: &PublicParameters,
+    initial_policy: &ServerPolicy,
 ) -> Result<()> {
-    let timing = std::env::var("ZKM_TIMING").is_ok();
-
-    let stdin = tokio::io::stdin();
-    let mut reader = tokio::io::BufReader::new(stdin);
-
+    let mut input = tokio::io::BufReader::new(tokio::io::stdin());
     let mut line = String::new();
     loop {
         line.clear();
-        let n = reader.read_line(&mut line).await?;
-        if n == 0 { break; }
-        if line.trim().is_empty() { continue; }
-
-        let mut request: Value = match serde_json::from_str(&line) {
+        if input.read_line(&mut line).await? == 0 {
+            break;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut req: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
-            Err(e) => {
-                let err_resp = serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "error": {"code": -32700, "message": format!("Parse error: {}", e)},
-                    "id": null
-                });
-                println!("{}", err_resp);
-                stdout().flush()?;
+            Err(_) => {
+                output(&failure(&Value::Null, "invalid JSON-RPC request"))?;
                 continue;
             }
         };
-
-        let method = request["method"].as_str().unwrap_or("");
+        let has_id = req.get("id").is_some();
+        let id = req.get("id").cloned().unwrap_or(Value::Null);
+        let method = req["method"].as_str().unwrap_or("");
         if method != "tools/call" {
-            if request.get("id").is_none() {
-                backend.send_notification(&line)?;
-            } else {
-                let resp = backend.send(&line)?;
+            // MCP session setup and discovery have no application Action; reject unclassified methods.
+            if !matches!(
+                method,
+                "initialize"
+                    | "ping"
+                    | "tools/list"
+                    | "notifications/initialized"
+                    | "notifications/cancelled"
+            ) {
+                if has_id {
+                    output(&failure(&id, "unsupported MCP method"))?;
+                }
+                continue;
+            }
+            if let Some(resp) = backend.send(&req)? {
                 print!("{}", resp);
-                stdout().flush()?;
+                std::io::stdout().flush()?;
             }
             continue;
         }
-
-        let t_parse_start = Instant::now();
-        let mandate_block = mandate::extract_mandate(&request["params"])?;
-        let parse_ms = t_parse_start.elapsed().as_secs_f64() * 1000.0;
-
-        match mandate_block {
-            None if accept_unauthenticated => {
-                let resp = backend.send(&line)?;
-                print!("{}", resp);
-                stdout().flush()?;
+        let parse_start = std::time::Instant::now();
+        let decision = (|| -> Result<(Value, InsertResult, [f64; 3])> {
+            let action = action_from_params(&req["params"])?;
+            let block: MandateBlock =
+                serde_json::from_value(req["params"]["_meta"]["zkmandate"].clone())?;
+            let parse_ms = parse_start.elapsed().as_secs_f64() * 1000.;
+            let verify_start = std::time::Instant::now();
+            // Reload revocation digest and active scope at request time; pin long-term setup keys.
+            let (params, policy) = crate::load_registry(registry, policy_path)?;
+            if compressed(&params.issuer) != compressed(&pinned.issuer)
+                || params.acc_pk != pinned.acc_pk
+                || params.regulator_pk != pinned.regulator_pk
+            {
+                return Err(anyhow!(
+                    "setup keys changed; restart proxy with the trusted registry"
+                ));
             }
-            None => {
-                let err_resp = serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "error": {"code": -32602, "message": "Missing zkmandate proof in _meta"},
-                    "id": request["id"]
-                });
-                println!("{}", err_resp);
-                stdout().flush()?;
+            if policy.tools != initial_policy.tools
+                || serde_json::to_vec(&policy.required_attributes)?
+                    != serde_json::to_vec(&initial_policy.required_attributes)?
+            {
+                return Err(anyhow!("authorization policy changed; restart proxy"));
             }
-            Some(block) => {
-                // ZK proof verification against registry.json.
-                let t_verify_start = Instant::now();
-                let verify_ok = match verifier {
-                    Some(params) => verify_proof(params, &block.proof, &block.scope),
-                    None => true, // nullifier-only mode (no registry provided)
-                };
-                let verify_ms = t_verify_start.elapsed().as_secs_f64() * 1000.0;
-
-                if !verify_ok {
-                    warn!("Invalid mandate proof rejected for scope={}", block.scope);
-                    let err_resp = serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "error": {
-                            "code": -32002,
-                            "message": "Invalid mandate proof: ZK verification failed",
-                            "data": {"scope": block.scope}
-                        },
-                        "id": request["id"]
-                    });
-                    println!("{}", err_resp);
-                    stdout().flush()?;
-                    continue;
+            let verified = block.verify(&action, &params, &policy)?;
+            let verify_ms = verify_start.elapsed().as_secs_f64() * 1000.;
+            let store_start = std::time::Instant::now();
+            let result = store.insert_or_detect_collision(
+                &verified.scope,
+                &verified.nullifier,
+                &verified.tag,
+                &verified.challenge,
+            )?;
+            Ok((
+                action,
+                result,
+                [
+                    parse_ms,
+                    verify_ms,
+                    store_start.elapsed().as_secs_f64() * 1000.,
+                ],
+            ))
+        })();
+        match decision {
+            Err(e) => {
+                if has_id {
+                    output(&failure(&id, &e.to_string()))?;
                 }
-
-                // Stage: nullifier / replay-collision check.
-                let intent_bytes = serde_json::to_vec(&block.intent)?;
-                let t_null_start = Instant::now();
-                let result = store.insert_or_detect_collision(
-                    &block.scope,
-                    &block.nullifier,
-                    &block.slashing_tag,
-                    &intent_bytes,
-                )?;
-                let nullifier_ms = t_null_start.elapsed().as_secs_f64() * 1000.0;
-
-                match result {
-                    InsertResult::Inserted => {
-                        info!("Mandate accepted for scope={}", block.scope);
-                        if let Some(params) = request.get_mut("params") {
-                            mandate::strip_mandate(params);
-                        }
-                        let cleaned = serde_json::to_string(&request)?;
-                        let t_backend_start = Instant::now();
-                        let resp = backend.send(&cleaned)?;
-                        let backend_ms = t_backend_start.elapsed().as_secs_f64() * 1000.0;
-
-                        if timing {
-                            eprintln!(
-                                "ZKM_TIMING parse={:.4} verify={:.4} nullifier={:.4} backend={:.4}",
-                                parse_ms, verify_ms, nullifier_ms, backend_ms
-                            );
-                        }
-
-                        print!("{}", resp);
-                        stdout().flush()?;
-                    }
-                    InsertResult::CollisionDetected { other_intent_hash: _, other_slashing_tag: _ } => {
-                        warn!(
-                            "CRLN collision detected! scope={}, triggering slashing",
-                            block.scope
-                        );
-                        let err_resp = serde_json::json!({
-                            "jsonrpc": "2.0",
-                            "error": {
-                                "code": -32001,
-                                "message": "Rate limit exceeded: nullifier collision detected",
-                                "data": {
-                                    "scope": block.scope,
-                                    "slashing_triggered": true,
-                                }
-                            },
-                            "id": request["id"]
-                        });
-                        println!("{}", err_resp);
-                        stdout().flush()?;
-                    }
+            }
+            Ok((action, InsertResult::Inserted, timing)) => {
+                req["params"] = action;
+                let backend_start = std::time::Instant::now();
+                if let Some(resp) = backend.send(&req)? {
+                    print!("{}", resp);
+                    std::io::stdout().flush()?;
+                }
+                if std::env::var_os("ZKM_TIMING").is_some() {
+                    eprintln!(
+                        "ZKM_TIMING parse={:.6} verify={:.6} nullifier={:.6} backend={:.6}",
+                        timing[0],
+                        timing[1],
+                        timing[2],
+                        backend_start.elapsed().as_secs_f64() * 1000.
+                    );
+                }
+            }
+            Ok((_, InsertResult::Duplicate, _)) => {
+                if has_id {
+                    output(&failure(&id, "nullifier already consumed (same challenge)"))?;
+                }
+            }
+            Ok((
+                _,
+                InsertResult::CollisionDetected {
+                    other_challenge,
+                    other_tag,
+                },
+                _,
+            )) => {
+                let block: MandateBlock =
+                    serde_json::from_value(req["params"]["_meta"]["zkmandate"].clone())?;
+                let ctx = block.context()?;
+                let old_f = decode_exact(&other_tag)?;
+                let old_c = decode_exact(&other_challenge)?;
+                let proof: zkmandate_core::MandateProof =
+                    zkmandate_core::protocol::from_b64(&block.proof)?;
+                let pk = SlashingVerifier::recover_identity(
+                    old_f,
+                    old_c,
+                    proof.f_tag,
+                    ctx.tag_challenge(),
+                );
+                if has_id {
+                    let mut response =
+                        failure(&id, "nullifier already consumed (different challenge)");
+                    response["error"]["data"] =
+                        json!({"identity_recovered":pk.is_some(),"user_pk":pk.as_ref().map(b64)});
+                    output(&response)?;
                 }
             }
         }
     }
-
     Ok(())
 }

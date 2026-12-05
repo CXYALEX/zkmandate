@@ -36,7 +36,8 @@ class CLIBridge:
             raise RuntimeError(f"zkmandate-cli failed: {result.stderr}")
         return json.loads(result.stdout)
 
-    def setup(self, num_attrs: int = 20, threshold_t: int = 2, threshold_n: int = 3) -> dict:
+    def setup(self, num_attrs: int = 20, threshold_t: int = 2, threshold_n: int = 3,
+              *, output: str, policy: dict) -> dict:
         if self._system_params_cache is not None:
             return self._system_params_cache
         params = self.call(
@@ -44,6 +45,7 @@ class CLIBridge:
             num_attrs=num_attrs,
             threshold_t=threshold_t,
             threshold_n=threshold_n,
+            output=output, policy=policy,
         )
         self._system_params_cache = params
         return params
@@ -54,12 +56,19 @@ class CLIBridge:
     def user_keygen(self) -> dict:
         return self.call("user_keygen")
 
-    def full_mandate(self, scope: str, intent: dict, num_attrs: int = 5, k_index: int = 1,
-                     registry: Optional[str] = None) -> dict:
-        kwargs = dict(scope=scope, intent=intent, num_attrs=num_attrs, k_index=k_index)
-        if registry is not None:
-            kwargs["registry"] = registry
-        result = self.call("full_mandate", **kwargs)
+    def full_mandate(self, scope: str, intent: dict, *, registry: str,
+                     wallet_state: str, action: dict, k_index: int,
+                     disclosed: Optional[list] = None) -> dict:
+        agent = self.call("agent_keygen")
+        if agent.get("status") != "ok":
+            raise RuntimeError(f"Agent key generation failed: {agent}")
+        result = self.call("create_mandate", scope=scope, intent=intent, registry=registry,
+                           wallet_state=wallet_state, action=action, k_index=k_index,
+                           disclosed=disclosed or [], agent_pk=agent["agent_pk"])
         if result.get("status") != "ok":
-            raise RuntimeError(f"full_mandate failed: {result}")
-        return result["mandate_block"]
+            raise RuntimeError(f"Mandate creation failed: {result}")
+        signed = self.call("sign_request", mandate_block=result["mandate_block"],
+                           action=action, agent_seed=agent["agent_seed"])
+        if signed.get("status") != "ok":
+            raise RuntimeError(f"Agent signing failed: {signed}")
+        return signed["mandate_block"]

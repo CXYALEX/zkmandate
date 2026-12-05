@@ -53,7 +53,7 @@ PY
 # Build Rust crates
 echo ""
 echo "--- Building Rust crates (release) ---"
-cargo build --release
+cargo build --workspace --release --locked
 
 # Python venv + SDK
 echo ""
@@ -64,13 +64,12 @@ fi
 source .venv/bin/activate
 pip install --quiet --upgrade pip
 cd python && pip install --quiet -e '.[dev]' && cd ..
-pip install --quiet pandas matplotlib seaborn
 
 # Quick verification
 echo ""
 echo "--- Verification ---"
-echo '{"command":"setup","num_attrs":5}' | cargo run --release -p zkmandate-cli 2>/dev/null && echo "[ok] CLI bridge"
-$PYTHON -m pytest python/zkmandate_sdk/tests/ -q 2>/dev/null && echo "[ok] Python tests"
+"$PYTHON" test_e2e.py
+"$PYTHON" -m pytest python/zkmandate_sdk/tests/ -q
 
 if [ "$WITH_BACKENDS" -eq 1 ]; then
     echo ""

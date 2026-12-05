@@ -28,10 +28,9 @@ def init(ctx):
     """Initialize a new wallet and register a user identity."""
     wallet = Wallet(db_path=ctx.obj["wallet_path"])
     did = wallet.register_user()
-    params = wallet.setup_system()
     click.echo(f"Wallet initialized.")
     click.echo(f"DID: {did}")
-    click.echo(f"System params: {params.get('threshold', 'N/A')} threshold committee")
+    click.echo("User key created. Enroll with an existing issuer before requesting mandates.")
 
 
 @cli.command()

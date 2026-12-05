@@ -1,15 +1,6 @@
-zk-mandate Artifact
-===================
+zk-mandate: Privacy-Preserving and Accountable Authorization for the Agentic Web
 
-This repository contains the artifact for the ACSAC 2026 submission
-"zk-mandate: Privacy-Preserving and Accountable Authorization for the Agentic Web".
+See README.md for the prototype scope and INSTALL.md for setup.
 
-Start with README.md for the artifact overview, INSTALL.md for setup, and
-REPRODUCE.md for the experiment-to-paper mapping. The shortest path is:
-
-  bash install.sh
-  bash scripts/run_all_experiments.sh
-  python3 scripts/plot_results.py
-
-Generated data, figures, build products, local MCP server binaries, and secrets
-are intentionally ignored by git.
+  cargo build --workspace --release --locked
+  python3 test_e2e.py

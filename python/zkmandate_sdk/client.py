@@ -5,7 +5,7 @@ import hashlib
 import subprocess
 import sys
 import shlex
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 from .wallet import Wallet
 from .policy import Decision
@@ -14,10 +14,12 @@ from .cli_bridge import CLIBridge
 
 class MandateMCPClient:
     def __init__(self, wallet: Wallet, proxy_cmd: Optional[Union[str, List[str]]] = None,
-                 registry: Optional[str] = None):
+                 registry: Optional[str] = None,
+                 confirm_intent: Optional[Callable[[dict], bool]] = None):
         self.wallet = wallet
         self.bridge = wallet.bridge
         self.registry = registry
+        self.confirm_intent = confirm_intent
         self._proxy_proc: Optional[subprocess.Popen] = None
         self._request_id = 0
         self._initialized = False
@@ -84,17 +86,31 @@ class MandateMCPClient:
 
     def call_tool(self, name: str, arguments: Dict[str, Any], intent: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if intent is None:
-            intent = {"tool": name}
+            intent = {"tool": name, "arguments": arguments}
 
         decision = self.wallet.approve_intent(intent)
         if decision == Decision.REJECT:
             return {"error": "Policy rejected this intent", "intent": intent}
 
+        if decision == Decision.REQUIRE_USER_CONFIRMATION:
+            if self.confirm_intent is None or self.confirm_intent(intent) is not True:
+                return {"error": "Intent requires user confirmation", "intent": intent}
+
+        if not self.registry:
+            raise RuntimeError("A trusted registry is required")
+        # The server chooses the active scope/epoch. Do not derive it from user input.
+        with open(self.registry) as source:
+            registry = json.load(source)
+        scope = registry["policy"]["scope"]
+        slot = self.wallet.reserve_slot(scope)
+        action = {"name": name, "arguments": arguments}
+        mandate_block = self.bridge.full_mandate(
+            scope=scope, intent=intent, registry=self.registry,
+            wallet_state=self.wallet.credential_state, action=action, k_index=slot,
+            disclosed=self.wallet.disclosed_attributes,
+        )
         if not self._initialized:
             self.initialize()
-
-        scope = intent.get("tool", "default")
-        mandate_block = self.bridge.full_mandate(scope=scope, intent=intent, registry=self.registry)
 
         request = {
             "jsonrpc": "2.0",

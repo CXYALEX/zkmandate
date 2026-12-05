@@ -62,3 +62,20 @@ plan.md
 
 # Local paper-working-copy helper with machine-specific output paths
 plots/plot_paper_figs.py
+
+# Separated local protocol secrets
+*.issuer-private.json
+*.regulator-*.private.json
+*.wallet-private.json
+
+# Local paper evaluation suite
+/ARTIFACT.md
+/REPRODUCE.md
+/bench_e2e.py
+/bench_e2e_fs.py
+/crates/zkmandate-core/src/bin/
+/crates/zkmandate-core/src/vanilla_bbs_lib.rs
+/experiments/
+/plots/
+/scripts/plot_results.py
+/scripts/run_all_experiments.sh
